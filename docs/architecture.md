@@ -20,3 +20,7 @@ SwiftUI views on top of a SwiftData model. There is no separate view model: view
 1. `Home` queries all tasks sorted by start time and groups them by day.
 2. Adding, editing, completing or deleting a task changes the `TaskItem` in the model context.
 3. SwiftData saves the change and `@Query` refreshes the views.
+
+## Local notifications
+
+Home observes reminder values from the task query and refreshes them on activation. ReminderCenter serializes updates to the pending notification queue. Each reminder has a stable UUID, so an edit replaces the corresponding request. TaskReminder filters completed or overdue items. NotificationDelegate enables banners and sounds while the app is open.

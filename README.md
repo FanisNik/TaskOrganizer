@@ -10,11 +10,12 @@ Everything is saved on the device.
 
 -  Weekly view: change week with the arrows or a swipe, "Today" to jump back
 -  Add, edit and delete tasks with title, day, start and end time, location and notes
+-  Local reminders at the start of a task or 5, 10, 15, 30 or 60 minutes before it
 -  Mark tasks as done and follow the week's progress with a progress ring
 -  Colour for each task, day timeline and dots on the days that have tasks
 -  Dark mode support
 -  Tasks are saved on the device with SwiftData
--  Validation: a title is required and the end time must be after the start time
+-  Validation: a title is required, and a task can run past midnight
 -  Profile picture picker (saved between launches)
 -  Smooth SwiftUI animations, haptics and VoiceOver labels
 

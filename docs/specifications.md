@@ -12,12 +12,13 @@
   - Mark tasks as done
   - Move a task to another day
   - Pick a colour for each task
+  - Choose a one-time reminder or turn it off
 - **Week View**
   - Previous / next week with arrows or a swipe
   - Weekly progress (done / total)
 - **Validation**
   - A task needs a title
-  - The end time must be after the start time
+  - The end time must differ from the start time (an earlier end time means the next day)
 
 ---
 
@@ -25,11 +26,10 @@
 
 | Entity   | Attributes |
 |----------|------------|
-| TaskItem | title: String, day: Date, startTime: Date, endTime: Date, location: String, notes: String, isDone: Bool, colorName: String, createdAt: Date |
+| TaskItem | title: String, day: Date, startTime: Date, endTime: Date, location: String, notes: String, isDone: Bool, colorName: String, createdAt: Date, reminderID: UUID?, reminderMinutes: Int? |
 
 ---
 
 ## Limitations
 - No recurring tasks
-- No reminders or notifications
 - No sync between devices

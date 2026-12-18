@@ -10,6 +10,8 @@ import SwiftData
 
 @main
 struct TaskOrganizerApp: App {
+    @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notifications
+
     var body: some Scene {
         WindowGroup {
             ContentView()

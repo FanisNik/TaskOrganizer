@@ -19,6 +19,17 @@ final class TaskItem {
     var isDone: Bool
     var colorName: String = TaskColor.blue.rawValue
     var createdAt: Date
+    var reminderID: UUID?
+    var reminderMinutes: Int?
+
+    var reminder: TaskReminder? {
+        TaskReminder(id: reminderID, title: title, start: startTime, minutes: reminderMinutes, isDone: isDone)
+    }
+
+    func setReminder(minutes: Int?) {
+        if minutes != nil && reminderID == nil { reminderID = UUID() }
+        reminderMinutes = minutes
+    }
 
     init(title: String, day: Date, startTime: Date, endTime: Date, location: String = "", notes: String = "", color: TaskColor = .blue, isDone: Bool = false) {
         self.title = title

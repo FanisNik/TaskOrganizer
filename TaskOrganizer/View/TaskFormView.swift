@@ -7,6 +7,8 @@
 
 import SwiftUI
 import SwiftData
+import UserNotifications
+import UIKit
 
 struct TaskFormView: View {
     @Environment(\.dismiss) private var dismiss
@@ -21,12 +23,17 @@ struct TaskFormView: View {
     @State private var location: String
     @State private var notes: String
     @State private var color: TaskColor
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @State private var notificationsDenied = false
+    @State private var reminderMinutes: Int?
     @State private var confirmDelete = false
     @FocusState private var titleFocused: Bool
 
     init(task: TaskItem? = nil, day: Date) {
         self.task = task
         let defaultStart = Self.suggestedStart(on: day.startOfDay)
+        _reminderMinutes = State(initialValue: task == nil ? 0 : task?.reminderMinutes)
         _title = State(initialValue: task?.title ?? "")
         _day = State(initialValue: task?.day ?? day.startOfDay)
         _start = State(initialValue: task?.startTime ?? defaultStart)
@@ -37,12 +44,14 @@ struct TaskFormView: View {
     }
 
     private var startDate: Date { day.combined(withTimeOf: start) }
-    private var endDate: Date { day.combined(withTimeOf: end) }
+    private var endDate: Date { resolvedEnd(after: startDate) }
 
-    private var timesAreValid: Bool { endDate > startDate }
+    private var endsNextDay: Bool { !Calendar.current.isDate(endDate, inSameDayAs: startDate) }
+
+    private var timesAreValid: Bool { day.combined(withTimeOf: end) != startDate }
 
     private var canSave: Bool {
-        TaskItem.isValid(title: title, start: startDate, end: endDate)
+        timesAreValid && TaskItem.isValid(title: title, start: startDate, end: endDate)
     }
 
     var body: some View {
@@ -61,8 +70,38 @@ struct TaskFormView: View {
                     DatePicker("Ends", selection: $end, displayedComponents: .hourAndMinute)
                 } footer: {
                     if !timesAreValid {
-                        Text("The end time must be after the start time.")
+                        Text("The end time must be different from the start time.")
                             .foregroundStyle(.red)
+                    } else if endsNextDay {
+                        Text("Ends the next day.")
+                    }
+                }
+
+                Section {
+                    Picker("Reminder", selection: $reminderMinutes) {
+                        Text("None").tag(nil as Int?)
+                        Text("At start time").tag(Int?.some(0))
+                        ForEach([5, 10, 15, 30, 60], id: \.self) { minutes in
+                            Text(minutes == 60 ? "1 hour before" : "\(minutes) minutes before")
+                                .tag(Optional(minutes))
+                        }
+                    }
+                    if notificationsDenied && reminderMinutes != nil {
+                        Button("Enable notifications in Settings") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                                openURL(url)
+                            }
+                        }
+                    }
+                } footer: {
+                    if let minutes = reminderMinutes {
+                        if task?.isDone == true {
+                            Text("Completed tasks won’t send reminders.")
+                        } else if startDate.addingTimeInterval(-Double(minutes) * 60) <= .now {
+                            Text("This reminder time has passed. No alert will be sent.")
+                        } else if notificationsDenied {
+                            Text("Notifications are off. Your reminder will be saved.")
+                        }
                     }
                 }
 
@@ -118,7 +157,8 @@ struct TaskFormView: View {
                 }
             }
             .onChange(of: start) { oldValue, newValue in
-                let duration = max(day.combined(withTimeOf: end).timeIntervalSince(day.combined(withTimeOf: oldValue)), 15 * 60)
+                let oldStart = day.combined(withTimeOf: oldValue)
+                let duration = max(resolvedEnd(after: oldStart).timeIntervalSince(oldStart), 15 * 60)
                 end = newValue.addingTimeInterval(duration)
             }
             .confirmationDialog("Delete this task?", isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -128,6 +168,11 @@ struct TaskFormView: View {
                     }
                     dismiss()
                 }
+            }
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                let settings = await UNUserNotificationCenter.current().notificationSettings()
+                notificationsDenied = settings.authorizationStatus == .denied
             }
             .onAppear {
                 if task == nil {
@@ -150,12 +195,20 @@ struct TaskFormView: View {
             task.location = cleanLocation
             task.notes = cleanNotes
             task.color = color
+            task.setReminder(minutes: reminderMinutes)
         } else {
             let newTask = TaskItem(title: cleanTitle, day: day, startTime: startDate, endTime: endDate,
                                    location: cleanLocation, notes: cleanNotes, color: color)
+            newTask.setReminder(minutes: reminderMinutes)
             context.insert(newTask)
         }
         dismiss()
+    }
+
+    private func resolvedEnd(after start: Date) -> Date {
+        let sameDay = day.combined(withTimeOf: end)
+        guard sameDay <= start else { return sameDay }
+        return Calendar.current.date(byAdding: .day, value: 1, to: sameDay) ?? sameDay
     }
 
     private static func suggestedStart(on day: Date) -> Date {

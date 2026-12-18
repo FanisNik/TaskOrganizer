@@ -12,6 +12,9 @@ struct Home: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \TaskItem.startTime) private var tasks: [TaskItem]
 
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var reminders = ReminderCenter.shared
+
     @State private var weekOffset = 0
     @State private var selectedDate: Date?
     @State private var editor: Editor?
@@ -49,6 +52,18 @@ struct Home: View {
             .ignoresSafeArea(.all, edges: .bottom)
         }
         .background(.mainBackground)
+        .onChange(of: tasks.compactMap(\.reminder), initial: true) { _, snapshot in
+            reminders.update(snapshot)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { reminders.update(tasks.compactMap(\.reminder)) }
+        }
+        .alert("Couldn’t schedule a reminder", isPresented: $reminders.schedulingFailed) {
+            Button("Retry") { reminders.update(tasks.compactMap(\.reminder)) }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Your tasks are saved. Check notification settings and try again.")
+        }
         .sheet(item: $editor) { editor in
             switch editor {
             case .new(let date):
