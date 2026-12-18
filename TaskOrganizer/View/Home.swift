@@ -5,83 +5,36 @@
 //
 
 import SwiftUI
+import SwiftData
 import PhotosUI
 
-// MARK: - Models
-
-struct UserTask: Identifiable, Hashable {
-    let id: UUID = UUID()
-    var title: String
-    var startTime: Date
-    var endTime: Date
-    var location: String
-}
-
-class TaskStore: ObservableObject {
-    static let shared = TaskStore()
-    @Published var tasks: [Date: [UserTask]] = [:]
-    
-    func add(task: UserTask, for date: Date) {
-        tasks[date, default: []].append(task)
-    }
-    
-    func remove(task: UserTask, for date: Date) {
-        tasks[date]?.removeAll(where: { $0.id == task.id })
-    }
-    
-    func update(task: UserTask, for date: Date) {
-        guard let index = tasks[date]?.firstIndex(where: { $0.id == task.id }) else { return }
-        tasks[date]?[index] = task
-    }
-}
-
-// MARK: - Home View
-
 struct Home: View {
-    
-    @State private var currentWeek: [Date.Day] = Date.currentWeek
+    @Environment(\.modelContext) private var context
+    @Query(sort: \TaskItem.startTime) private var tasks: [TaskItem]
+
+    @State private var weekOffset = 0
     @State private var selectedDate: Date?
+    @State private var editor: Editor?
     @Namespace private var namespace
-    @ObservedObject private var taskStore = TaskStore.shared
-    @State private var currentWeekOffset = 0
-    
-    // MARK: - Profile image
-    @State private var profileImage: Image = Image("pic")
-    @State private var selectedItem: PhotosPickerItem? = nil
+
+    private var week: [Date.Day] {
+        Date.week(offset: weekOffset)
+    }
+
+    private var tasksByDay: [Date: [TaskItem]] {
+        Dictionary(grouping: tasks, by: \.day)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HeaderView()
                 .environment(\.colorScheme, .dark)
-            
-            // Week navigation buttons
-            HStack {
-                Button {
-                    currentWeekOffset -= 1
-                    updateCurrentWeek()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.title2)
-                }
-                
-                Spacer()
-                
-                Button {
-                    currentWeekOffset += 1
-                    updateCurrentWeek()
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.title2)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 5)
 
             GeometryReader { geo in
                 let size = geo.size
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 15, pinnedViews: [.sectionHeaders]) {
-                        ForEach(currentWeek) { day in
+                        ForEach(week) { day in
                             DaySection(day: day, size: size)
                         }
                     }
@@ -89,121 +42,88 @@ struct Home: View {
                 }
                 .contentMargins(.all, 20, for: .scrollContent)
                 .contentMargins(.vertical, 20, for: .scrollIndicators)
-                .scrollPosition(id: .init(get: {
-                    return currentWeek.first(where: { $0.date.isSame(selectedDate) })?.id
-                }, set: { newValue in
-                    selectedDate = currentWeek.first(where: { $0.id == newValue })?.date
-                }), anchor: .top)
+                .scrollPosition(id: $selectedDate, anchor: .top)
             }
-            .background(.background)
+            .background(Color(.systemGroupedBackground))
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: 30, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 30, style: .continuous))
-            .environment(\.colorScheme, .light)
             .ignoresSafeArea(.all, edges: .bottom)
         }
         .background(.mainBackground)
-        .onAppear {
-            guard selectedDate == nil else { return }
-            selectedDate = currentWeek.first(where: { $0.date.isSame(.now) })?.date
-        }
-    }
-
-    // MARK: - Update Week
-    private func updateCurrentWeek() {
-        currentWeek = Date.currentWeek(offset: currentWeekOffset)
-        selectedDate = currentWeek.first?.date
-    }
-
-    // MARK: - Subviews
-
-    @ViewBuilder
-    func DaySection(day: Date.Day, size: CGSize) -> some View {
-        let date = day.date
-        let isLast = currentWeek.last?.id == day.id
-
-        Section {
-            HStack(alignment: .top, spacing: 0) {
-                // Left date column
-                VStack(spacing: 4) {
-                    Text(date.string("EEE"))
-                        .font(.caption)
-                    Text(date.string("dd"))
-                        .font(.largeTitle.bold())
-                }
-                .frame(width: 55)
-                .padding(.top, 10)
-
-                // Right tasks column
-                VStack(alignment: .leading, spacing: 15) {
-                    let dayTasks = taskStore.tasks[date] ?? []
-                    
-                    if dayTasks.isEmpty {
-                        TaskRow(isEmpty: true)
-                    } else {
-                        ForEach(dayTasks) { task in
-                            TaskRow(task: task, date: date)
-                        }
-                    }
-                    
-                    // + icon for adding a task
-                    Button {
-                        addDummyTask(for: date)
-                    } label: {
-                        Image(systemName: "plus.circle")
-                            .font(.title3)
-                    }
-                    
-                }
-                .padding(.leading, 15)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(item: $editor) { editor in
+            switch editor {
+            case .new(let date):
+                TaskFormView(day: date)
+            case .edit(let task):
+                TaskFormView(task: task, day: task.day)
             }
-            .padding(.vertical, 10)
-            .frame(minHeight: isLast ? size.height - 110 : nil, alignment: .top)
-        } header: {
-            Color.clear.frame(height: 0)
+        }
+        .onAppear {
+            if selectedDate == nil {
+                selectedDate = Date.now.startOfDay
+            }
         }
     }
+
+    // MARK: - Header
 
     @ViewBuilder
     func HeaderView() -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                // "This Week" button
-                Button {
-                    currentWeekOffset = 0
-                    currentWeek = Date.currentWeek
-                    selectedDate = currentWeek.first?.date
-                } label: {
-                    Text("This Week")
+            HStack(alignment: .center, spacing: 12) {
+                ProgressRing(progress: weekProgress)
+                    .frame(width: 36, height: 36)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(weekTitle)
                         .font(.title.bold())
-                        .foregroundColor(.white)
+                        .contentTransition(.numericText())
+                    Text(progressText)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.7))
                 }
+                #if DEBUG
+                .contextMenu {
+                    Button("Load Demo Week", systemImage: "wand.and.stars") {
+                        withAnimation(.snappy) {
+                            goToToday()
+                            DemoData.load(into: context)
+                        }
+                    }
+                    Button("Clear All Tasks", systemImage: "trash", role: .destructive) {
+                        withAnimation(.snappy) {
+                            DemoData.clear(context)
+                        }
+                    }
+                }
+                #endif
 
                 Spacer(minLength: 0)
 
-                // Profile picture with image picker
-                PhotosPicker(
-                    selection: $selectedItem,
-                    matching: .images,
-                    photoLibrary: .shared()
-                ) {
-                    profileImage
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: 35, height: 35)
-                        .clipShape(Circle())
-                        .overlay(Circle().stroke(.white, lineWidth: 1))
+                if weekOffset != 0 {
+                    Button("Today", action: goToToday)
+                        .font(.caption.bold())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.white.opacity(0.15), in: .capsule)
+                        .transition(.opacity.combined(with: .scale))
                 }
-                .onChange(of: selectedItem) { newItem in
-                    guard let newItem = newItem else { return }
-                    loadProfileImage(item: newItem)
-                }
+
+                ProfileButton()
             }
 
-            
             HStack(spacing: 0) {
-                ForEach(currentWeek) { day in
+                Button {
+                    changeWeek(by: -1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.headline)
+                        .frame(width: 28, height: 44)
+                }
+                .accessibilityLabel("Previous week")
+
+                ForEach(week) { day in
                     let date = day.date
-                    let isSameDate = date.isSame(selectedDate)
+                    let isSelected = date.isSame(selectedDate)
 
                     VStack(spacing: 6) {
                         Text(date.string("EEE"))
@@ -212,15 +132,27 @@ struct Home: View {
                         Text(date.string("dd"))
                             .font(.title3)
                             .fontWeight(.semibold)
-                            .foregroundStyle(isSameDate ? .black : .white)
+                            .foregroundStyle(isSelected ? .black : .white)
                             .frame(width: 38, height: 38)
                             .background {
-                                if isSameDate {
+                                if isSelected {
                                     Circle()
                                         .fill(.white)
                                         .matchedGeometryEffect(id: "ACTIVEDATE", in: namespace)
+                                } else if date.isSame(.now) {
+                                    Circle()
+                                        .stroke(.white.opacity(0.6), lineWidth: 1)
                                 }
                             }
+
+                        HStack(spacing: 3) {
+                            ForEach((tasksByDay[date] ?? []).prefix(3)) { task in
+                                Circle()
+                                    .fill(task.color.tint)
+                                    .frame(width: 5, height: 5)
+                            }
+                        }
+                        .frame(height: 5)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
@@ -230,19 +162,36 @@ struct Home: View {
                         }
                     }
                 }
+
+                Button {
+                    changeWeek(by: 1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.headline)
+                        .frame(width: 28, height: 44)
+                }
+                .accessibilityLabel("Next week")
             }
+            .foregroundStyle(.white)
             .animation(.snappy(duration: 0.25, extraBounce: 0), value: selectedDate)
-            .frame(height: 80)
+            .frame(height: 90)
             .padding(.vertical, 5)
             .offset(y: 5)
-
-            let monthText = selectedDate?.string("MMM") ?? ""
-            let yearText = selectedDate?.string("YYYY") ?? ""
+            .gesture(
+                DragGesture(minimumDistance: 30)
+                    .onEnded { value in
+                        if value.translation.width < -50 {
+                            changeWeek(by: 1)
+                        } else if value.translation.width > 50 {
+                            changeWeek(by: -1)
+                        }
+                    }
+            )
 
             HStack {
-                Text(monthText)
+                Text(selectedDate?.string("MMMM") ?? "")
                 Spacer()
-                Text(yearText)
+                Text(selectedDate?.string("yyyy") ?? "")
             }
             .font(.caption2)
         }
@@ -250,133 +199,177 @@ struct Home: View {
         .padding(.bottom, 10)
     }
 
-    // MARK: - Async profile image loader
-    func loadProfileImage(item: PhotosPickerItem) {
-        Task { @MainActor in
-            if let data = try? await item.loadTransferable(type: Data.self),
-               let uiImage = UIImage(data: data) {
-                profileImage = Image(uiImage: uiImage)
-            }
-        }
-    }
+    // MARK: - Day
 
-    // MARK: - Task helpers
+    @ViewBuilder
+    func DaySection(day: Date.Day, size: CGSize) -> some View {
+        let date = day.date
+        let isLast = week.last?.id == day.id
+        let dayTasks = tasksByDay[date] ?? []
 
-    func addDummyTask(for date: Date) {
-        let start = Calendar.current.date(bySettingHour: 16, minute: 0, second: 0, of: date)!
-        let end = Calendar.current.date(bySettingHour: 17, minute: 0, second: 0, of: date)!
-        let newTask = UserTask(title: "New Task", startTime: start, endTime: end, location: "Madrid")
-        taskStore.add(task: newTask, for: date)
-    }
-}
-
-// MARK: - TaskRow
-
-struct TaskRow: View {
-    @State private var showEditSheet = false
-    var task: UserTask?
-    var isEmpty: Bool = false
-    var date: Date?
-
-    var body: some View {
-        Group {
-            if isEmpty {
-                VStack(spacing: 8) {
-                    Text("No task found on this day!")
-                    Text("Try adding some new tasks ")
-                        .font(.caption2)
-                        .foregroundStyle(.gray)
+        Section {
+            HStack(alignment: .top, spacing: 0) {
+                VStack(spacing: 4) {
+                    Text(date.string("EEE"))
+                        .font(.caption)
+                    Text(date.string("dd"))
+                        .font(.largeTitle.bold())
                 }
-                .frame(height: 70)
-                .frame(maxWidth: .infinity)
-            } else if let task = task {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Circle()
-                            .fill(.red)
-                            .frame(width: 5, height: 5)
-                        Text(task.title)
-                            .font(.system(size: 14))
-                            .fontWeight(.semibold)
-                            .onTapGesture {
-                                showEditSheet = true
+                .foregroundStyle(date.isSame(.now) ? Color.accentColor : Color.primary)
+                .frame(width: 55)
+                .padding(.top, 10)
+
+                VStack(alignment: .leading, spacing: 15) {
+                    if dayTasks.isEmpty {
+                        EmptyDayRow()
+                            .transition(.opacity)
+                    } else {
+                        ForEach(Array(dayTasks.enumerated()), id: \.element.id) { index, task in
+                            HStack(alignment: .top, spacing: 10) {
+                                TimelineMarker(color: task.color.tint, isDone: task.isDone, showsLine: index < dayTasks.count - 1)
+                                TaskRow(task: task) {
+                                    editor = .edit(task)
+                                }
                             }
-                        Spacer()
-                        Button(role: .destructive) {
-                            if let date = date {
-                                TaskStore.shared.remove(task: task, for: date)
-                            }
-                        } label: {
-                            Image(systemName: "trash")
+                            .transition(.asymmetric(insertion: .scale(scale: 0.95).combined(with: .opacity), removal: .opacity))
                         }
-                        .buttonStyle(.plain)
                     }
-                    
-                    HStack {
-                        Text(taskTimeString(task))
-                            .onTapGesture { showEditSheet = true }
-                        Spacer(minLength: 0)
-                        Text(task.location)
-                            .onTapGesture { showEditSheet = true }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.gray)
-                    .padding(.top, 5)
-                }
-                .lineLimit(1)
-                .padding(15)
-                .sheet(isPresented: $showEditSheet) {
-                    if let date = date {
-                        TaskEditView(task: task, date: date)
+
+                    Button {
+                        editor = .new(date)
+                    } label: {
+                        Label("Add Task", systemImage: "plus.circle.fill")
+                            .font(.subheadline.weight(.medium))
                     }
                 }
+                .padding(.leading, 15)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(.snappy(duration: 0.3), value: dayTasks.map(\.id))
             }
-        }
-        .background {
-            RoundedRectangle(cornerRadius: 15)
-                .fill(.background)
-                .shadow(color: .black.opacity(0.35), radius: 1)
+            .padding(.vertical, 10)
+            .frame(minHeight: isLast ? size.height - 110 : nil, alignment: .top)
+        } header: {
+            Color.clear.frame(height: 0)
         }
     }
 
-    func taskTimeString(_ task: UserTask) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return "\(formatter.string(from: task.startTime)) - \(formatter.string(from: task.endTime))"
+    // MARK: - Week
+
+    private var weekTitle: String {
+        switch weekOffset {
+        case 0: return "This Week"
+        case -1: return "Last Week"
+        case 1: return "Next Week"
+        default: return "Week of " + (week.first?.date.string("d MMM") ?? "")
+        }
+    }
+
+    private var weekTasks: [TaskItem] {
+        guard let first = week.first?.date, let last = week.last?.date else { return [] }
+        return tasks.filter { $0.day >= first && $0.day <= last }
+    }
+
+    private var weekProgress: Double {
+        let weekTasks = self.weekTasks
+        guard !weekTasks.isEmpty else { return 0 }
+        return Double(weekTasks.filter(\.isDone).count) / Double(weekTasks.count)
+    }
+
+    private var progressText: String {
+        let weekTasks = self.weekTasks
+        if weekTasks.isEmpty {
+            return "Nothing planned yet"
+        }
+        let done = weekTasks.filter(\.isDone).count
+        return "\(done) of \(weekTasks.count) done"
+    }
+
+    private func changeWeek(by value: Int) {
+        withAnimation(.snappy(duration: 0.25, extraBounce: 0)) {
+            weekOffset += value
+            selectedDate = weekOffset == 0 ? Date.now.startOfDay : week.first?.date
+        }
+    }
+
+    private func goToToday() {
+        withAnimation(.snappy(duration: 0.25, extraBounce: 0)) {
+            weekOffset = 0
+            selectedDate = Date.now.startOfDay
+        }
     }
 }
 
-// MARK: - Task Edit View
+// MARK: - Editor
 
-struct TaskEditView: View {
-    @Environment(\.dismiss) private var dismiss
-    @State var task: UserTask
-    var date: Date
+private enum Editor: Identifiable {
+    case new(Date)
+    case edit(TaskItem)
+
+    var id: String {
+        switch self {
+        case .new(let date): return "new-\(date.timeIntervalSince1970)"
+        case .edit(let task): return "edit-\(task.persistentModelID)"
+        }
+    }
+}
+
+// MARK: - Progress
+
+struct ProgressRing: View {
+    var progress: Double
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Title") {
-                    TextField("Task Title", text: $task.title)
-                }
-                Section("Time") {
-                    DatePicker("Start", selection: $task.startTime, displayedComponents: [.hourAndMinute])
-                    DatePicker("End", selection: $task.endTime, displayedComponents: [.hourAndMinute])
-                }
-                Section("Location") {
-                    TextField("Location", text: $task.location)
+        ZStack {
+            Circle()
+                .stroke(.white.opacity(0.2), lineWidth: 4)
+            Circle()
+                .trim(from: 0, to: progress)
+                .stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            if progress >= 1 {
+                Image(systemName: "checkmark")
+                    .font(.caption.bold())
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .animation(.spring(duration: 0.5, bounce: 0.2), value: progress)
+        .accessibilityElement()
+        .accessibilityLabel("Week progress")
+        .accessibilityValue("\(Int(progress * 100)) percent")
+    }
+}
+
+// MARK: - Profile
+
+struct ProfileButton: View {
+    @State private var selectedItem: PhotosPickerItem?
+    @State private var image: UIImage? = ProfileImageStore.load()
+
+    var body: some View {
+        PhotosPicker(selection: $selectedItem, matching: .images, photoLibrary: .shared()) {
+            Group {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: "person.crop.circle.fill")
+                        .resizable()
+                        .foregroundStyle(.white.opacity(0.85))
                 }
             }
-            .navigationTitle("Edit Task")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        TaskStore.shared.update(task: task, for: date)
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+            .frame(width: 35, height: 35)
+            .clipShape(Circle())
+            .overlay(Circle().stroke(.white, lineWidth: 1))
+        }
+        .accessibilityLabel("Profile photo")
+        .onChange(of: selectedItem) { _, newItem in
+            guard let newItem else { return }
+            Task { @MainActor in
+                if let data = try? await newItem.loadTransferable(type: Data.self),
+                   let uiImage = UIImage(data: data) {
+                    ProfileImageStore.save(uiImage)
+                    image = uiImage
                 }
             }
         }
@@ -387,4 +380,5 @@ struct TaskEditView: View {
 
 #Preview {
     Home()
+        .modelContainer(for: TaskItem.self, inMemory: true)
 }
